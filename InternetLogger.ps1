@@ -1,12 +1,13 @@
 # Internet Log - background checker.
 # Checks the connection every 5 seconds and records each drop in data.js,
-# which report.html displays. Works with the PowerShell built into Windows.
+# which report.html displays, and in a note in your Obsidian vault. Works with the PowerShell built into Windows.
 param([switch]$LoadOnly)
 
 $Folder      = $PSScriptRoot
 $DataFile    = Join-Path $Folder 'data.js'
 $BackupFile  = Join-Path $Folder 'data.backup.js'
 $StopFile    = Join-Path $Folder 'stop.flag'
+$NoteSetting = Join-Path $Folder 'note-folder.txt'   # written by setup.ps1
 $Prefix      = 'window.INTERNET_LOG = '
 $CheckEvery  = 5     # seconds between checks
 $SaveEvery   = 30    # seconds between saves when nothing has changed
@@ -25,6 +26,7 @@ function New-Log {
         status   = 'starting'
         link     = ''
         network  = ''
+        note     = 'off'
         outages  = [System.Collections.ArrayList]::new()
         watched  = [System.Collections.ArrayList]::new()
     }
@@ -205,6 +207,99 @@ function Get-WifiReason($Outage) {
     } catch { '' }
 }
 
+# ---------- The Obsidian note ----------
+
+$Causes = @{
+    wifi     = @('the computer lost its Wi-Fi connection', 'Your computer lost its Wi-Fi connection.')
+    cable    = @('the network cable connection dropped', 'The network cable connection dropped.')
+    router   = @('the router stopped responding', 'Your computer was still connected, but the router stopped responding.')
+    internet = @('the internet was down, but the Wi-Fi or cable was fine', 'Your computer could reach the router, but the router couldn''t reach the internet.')
+    lookup   = @('website names could not be looked up', 'The internet was reachable, but website names couldn''t be looked up, so sites wouldn''t load.')
+    unclear  = @('no internet, exact cause unclear', 'Your computer was still connected, but the internet wasn''t working. The log can''t tell whether the router or the internet service failed.')
+}
+
+function Get-LocalTime([long]$Epoch) { [DateTimeOffset]::FromUnixTimeSeconds($Epoch).LocalDateTime }
+function Format-Count([long]$Number, [string]$Word) { if ($Number -eq 1) { "1 $Word" } else { "$Number ${Word}s" } }
+function Format-Plain([string]$Text) { $Text -replace '([\\`*_\[\]<>#|~=$%])', '\$1' }   # show symbols as typed
+
+function Format-Length([long]$Seconds) {
+    if ($Seconds -lt 60) { return Format-Count ([Math]::Max(1, $Seconds)) 'second' }
+    $minutes = [long][Math]::Floor($Seconds / 60 + 0.5)
+    if ($minutes -lt 60) { return Format-Count $minutes 'minute' }
+    $text = Format-Count ([long][Math]::Floor($minutes / 60)) 'hour'
+    if ($minutes % 60) { $text += ' ' + (Format-Count ($minutes % 60) 'minute') }
+    $text
+}
+
+function Get-Length($Outage, $Log) { $(if ($Outage.end) { $Outage.end } else { $Log.updated }) - $Outage.start }
+
+function Format-Total([string]$Title, $Outages, $Log) {
+    if (-not $Outages.Count) { return "- **${Title}:** no drops" }
+    $seconds = 0
+    foreach ($o in $Outages) { $seconds += Get-Length $o $Log }
+    "- **${Title}:** $(Format-Count $Outages.Count 'drop'), $(Format-Length $seconds) offline"
+}
+
+function Format-Note($Log, [long]$Now) {
+    $local = Get-LocalTime $Now
+    $midnight = ([DateTimeOffset]$local.Date).ToUnixTimeSeconds()
+    $today = @($Log.outages | Where-Object { $_.start -ge $midnight })
+    $week  = @($Log.outages | Where-Object { $_.start -ge $Now - 7 * 86400 })
+    $month = @($Log.outages | Where-Object { $_.start -ge $Now - 30 * 86400 })
+
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $lines.Add("# Internet Log - $(Format-Plain $Log.computer)")
+    $lines.Add('')
+    $lines.Add("*Last updated $($local.ToString('dddd, MMMM d')) at $($local.ToString('t')). Updates after each drop and about once an hour. Don't add your own text here, because it will be replaced.*")
+    $lines.Add('')
+    $lines.Add((Format-Total 'Today' $today $Log))
+    $lines.Add((Format-Total 'Last 7 days' $week $Log))
+    $lines.Add((Format-Total 'Last 30 days' $month $Log))
+    if ($month.Count) {
+        $top = $month | Group-Object cause | Sort-Object Count -Descending | Select-Object -First 1
+        $lines.Add("- **Most common cause:** $($Causes[$top.Name][0]) ($($top.Count) of $($month.Count))")
+    }
+    if ($month.Count -ge 5) {
+        $byHour = [int[]]::new(24)
+        foreach ($o in $month) { $byHour[(Get-LocalTime $o.start).Hour]++ }
+        $best = 0; $most = 0
+        foreach ($h in 0..23) {
+            $sum = $byHour[$h] + $byHour[($h + 1) % 24]
+            if ($sum -gt $most) { $most = $sum; $best = $h }
+        }
+        $from = $local.Date.AddHours($best).ToString('t'); $to = $local.Date.AddHours(($best + 2) % 24).ToString('t')
+        $lines.Add("- **Most drops happen:** between $from and $to ($most of $($month.Count))")
+    }
+
+    if (-not $Log.outages.Count) { $lines.Add(''); $lines.Add('No drops recorded yet.') }
+    $day = ''
+    for ($i = $Log.outages.Count - 1; $i -ge 0; $i--) {
+        $o = $Log.outages[$i]
+        $began = Get-LocalTime $o.start
+        $thisDay = $began.ToString('dddd, MMMM d, yyyy')
+        if ($thisDay -ne $day) { $day = $thisDay; $lines.Add(''); $lines.Add("## $day"); $lines.Add('') }
+        $length = if (-not $o.end) { 'offline now' } else { "offline $(if ($o.cutOff) { 'at least ' })$(Format-Length (Get-Length $o $Log))" }
+        $lines.Add("- **$($began.ToString('t')), $length**")
+        $lines.Add("    - $($Causes[[string]$o.cause][1])")
+        if ($o.wifiToo) { $lines.Add('    - The Wi-Fi connection dropped as well before it was over.') }
+        if ($o.cutOff)  { $lines.Add('    - It was still offline when the computer went to sleep or was switched off.') }
+        if ($o.reason)  { $lines.Add("    - Windows' own note: `"$(Format-Plain $o.reason)`"") }
+        if ($o.network) { $lines.Add("    - Network: $(Format-Plain $o.network)") }
+    }
+    ($lines -join "`n") + "`n"
+}
+
+# Returns 'off' when no folder was chosen, 'ok' when saved, or 'problem'.
+function Save-Note($Log) {
+    try {
+        if (-not (Test-Path -LiteralPath $NoteSetting)) { return 'off' }
+        $noteFolder = [IO.File]::ReadAllText($NoteSetting).Trim()
+        $note = [IO.Path]::Combine($noteFolder, "Internet Log - $($Log.computer).md")
+        [IO.File]::WriteAllText($note, (Format-Note $Log (Get-Epoch)), [Text.UTF8Encoding]::new($false))
+        'ok'
+    } catch { 'problem' }   # vault moved or file busy; tried again at the next check
+}
+
 # ---------- Main loop ----------
 
 if ($LoadOnly) { return }
@@ -218,6 +313,7 @@ $log = Read-Log
 $tracker = New-Tracker
 $lastSave = [long]0
 $lastInfo = [long]0
+$noteHour = -1
 try {
     while (-not (Test-Path -LiteralPath $StopFile)) {
         try {
@@ -232,6 +328,13 @@ try {
                 if ($latest.end -and $latest.cause -eq 'wifi' -and -not $latest.reason) { $latest.reason = [string](Get-WifiReason $latest) }
             }
             $log.updated = Get-Epoch
+            $hour = (Get-Date).Hour
+            if ($changed -or $hour -ne $noteHour -or $log.note -eq 'problem') {
+                $before = $log.note
+                $log.note = Save-Note $log
+                $noteHour = $hour
+                if ($log.note -ne $before) { $changed = $true }
+            }
             if ($changed -or [Math]::Abs($end - $lastSave) -ge $SaveEvery) {
                 if (Save-Log $log) { $lastSave = $end }
             }

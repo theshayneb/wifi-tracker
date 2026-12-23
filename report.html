@@ -145,6 +145,7 @@ function draw() {
     facts.push(['Most drops happen: ', 'between ' + hour(best) + ' and ' + hour(best + 2) + ' (' + pairs[best] + ' of ' + recent.length + ').']);
   }
   facts.push(['Time checked: ', length(Math.max(60, hours * 3600)) + ' in the last 30 days. Time asleep or switched off isn\'t counted.']);
+  if (log.note === 'problem') facts.push(['Obsidian note: ', 'couldn\'t be saved. If your vault has moved, run Install again and choose its new folder.']);
   $('facts').replaceChildren(...facts.map(([a, b]) => { const p = el('p'); p.append(el('span', a, 'soft'), b); return p; }));
 
   const list = [...log.outages].reverse(), diary = $('diary');

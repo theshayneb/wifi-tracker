@@ -12,13 +12,22 @@ Windows 10 and 11, with nothing extra to install.
 2. Right-click the downloaded file and choose **Extract All**.
 3. Open the extracted folder and double-click **Install** (it may show as `Install.cmd`).
 4. If Windows shows a blue warning, choose **More info**, then **Run anyway**.
-5. Your log opens when setup finishes.
+5. Choose your Obsidian vault, or a folder inside it. Choose **Cancel** if you
+   don't want a note.
+6. Your log opens when setup finishes.
 
 It then runs quietly and starts by itself when you sign in.
 
+To update to a newer version or change the Obsidian folder, follow the same
+steps again. Your existing log is kept.
+
 ## See your log
 
-1. Double-click **My Internet Log** on your desktop.
+1. In Obsidian, open the note **Internet Log - (your computer's name)**.
+2. Or double-click **My Internet Log** on your desktop for the live page.
+
+The note updates after each drop and about once an hour while the computer is on.
+Don't write in it, because your text will be replaced.
 
 ## Compare two computers (after a few days)
 
@@ -40,5 +49,5 @@ one computer point to that computer or where it sits.
 - Sleep and shutdown are not counted as drops.
 - If a computer has both a network cable and Wi-Fi, it only logs a drop when the
   internet stops working altogether. Unplug the cable to test the Wi-Fi.
-- Your log stays on your computer. To check the connection, it contacts
+- Your log stays on your computer and in the vault you choose. To check the connection, it contacts
   Cloudflare, Google and Microsoft, but it never sends them your log.

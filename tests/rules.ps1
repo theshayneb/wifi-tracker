@@ -23,6 +23,18 @@ $l=New-Log; $l.computer='X'; $now=Get-Epoch; Run $l (New-Tracker) ($now-300) ($n
 Is 'save1' (Save-Log $l) True; Is 'save2' (Save-Log $l) True
 $r=Read-Log; Is 'round trip' "$($r.outages.Count) $($r.watched.Count) $($r.updated)" "0 1 $($l.updated)"
 Set-Content "$d/data.js" 'junk'; Is 'recovers from backup' (Read-Log).watched.Count 1
+$l=New-Log; $l.computer='MY_PC'; $noon=([DateTimeOffset](Get-Date '2026-03-10 12:00')).ToUnixTimeSeconds()
+Is 'empty note' ((Format-Note $l $noon) -match 'No drops recorded yet') True
+$t=New-Tracker; Run $l $t ($noon-7200) ($noon-7000) ''; Run $l $t ($noon-6995) ($noon-6820) 'internet'; Run $l $t ($noon-6815) ($noon-6000) ''
+$n=Format-Note $l $noon
+Is 'note title' ($n.StartsWith('# Internet Log - MY\_PC')) True
+Is 'note totals' ($n.Contains('**Today:** 1 drop, 3 minutes offline')) True
+Is 'note cause' ($n.Contains("router couldn't reach the internet.")) True
+Is 'note off' (Save-Note $l) 'off'
+$v=Join-Path $d ('V' + [char]0xE5 + 'ult'); [void](New-Item -ItemType Directory $v); [IO.File]::WriteAllText("$d/note-folder.txt",$v)
+Is 'note saved' "$(Save-Note $l) $(Test-Path "$v/Internet Log - MY_PC.md")" 'ok True'
+Remove-Item $v -Recurse; Is 'vault missing' "$(Save-Note $l) $(Test-Path $v)" 'problem False'
+$n
 Remove-Item $d -Recurse -Force
 "failures: $script:bad"
 if ($script:bad) { exit 1 }

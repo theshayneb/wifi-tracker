@@ -1,10 +1,12 @@
 # Used by Install.cmd and Uninstall.cmd. Affects only your own Windows account.
-param([ValidateSet('Install', 'Uninstall')][string]$Action = 'Install')
+# -NoteFolder skips the folder picker.
+param([ValidateSet('Install', 'Uninstall')][string]$Action = 'Install', [string]$NoteFolder)
 $ErrorActionPreference = 'Stop'
 
 $target   = Join-Path $env:LOCALAPPDATA 'InternetLog'
 $logger   = Join-Path $target 'InternetLogger.ps1'
 $report   = Join-Path $target 'report.html'
+$setting  = Join-Path $target 'note-folder.txt'
 $stopFile = Join-Path $target 'stop.flag'
 $startup  = Join-Path ([Environment]::GetFolderPath('Startup')) 'Internet Log.lnk'
 $desktop  = Join-Path ([Environment]::GetFolderPath('Desktop')) 'My Internet Log.lnk'
@@ -23,15 +25,33 @@ function Stop-Logger {
     }
 }
 
+# Ask which folder in the Obsidian vault should hold the note.
+function Select-NoteFolder([string]$Current) {
+    Add-Type -AssemblyName System.Windows.Forms
+    $owner = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true }
+    $picker = New-Object System.Windows.Forms.FolderBrowserDialog
+    $picker.Description = 'Choose your Obsidian vault, or a folder inside it. Your internet log note will be saved there.'
+    if ($Current -and (Test-Path -LiteralPath $Current)) { $picker.SelectedPath = $Current }
+    try { if ($picker.ShowDialog($owner) -eq 'OK') { $picker.SelectedPath } else { $Current } }
+    finally { $picker.Dispose(); $owner.Dispose() }
+}
+
 try {
     if ($Action -eq 'Install') {
         Write-Host 'Setting up Internet Log...'
+        if (-not $NoteFolder) {
+            $current = if (Test-Path -LiteralPath $setting) { [IO.File]::ReadAllText($setting).Trim() }
+            Write-Host 'Choose a folder in your Obsidian vault in the window that opens.'
+            $NoteFolder = Select-NoteFolder $current
+        } elseif (-not (Test-Path -LiteralPath $NoteFolder -PathType Container)) { throw "There is no folder at $NoteFolder" }
         Stop-Logger
         [void](New-Item -ItemType Directory -Path $target -Force)
         foreach ($name in 'InternetLogger.ps1', 'report.html') {
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) $target -Force
             Unblock-File -LiteralPath (Join-Path $target $name)
         }
+
+        if ($NoteFolder) { [IO.File]::WriteAllText($setting, $NoteFolder) }
 
         $shell = New-Object -ComObject WScript.Shell
         $link = $shell.CreateShortcut($startup)
@@ -61,6 +81,8 @@ try {
         Write-Host ''
         Write-Host 'Done. Internet Log is running and will start by itself when you sign in.'
         Write-Host 'Open "My Internet Log" on your desktop any time to see it.'
+        if ($NoteFolder) { Write-Host "Your Obsidian note is saved in: $NoteFolder" }
+        else { Write-Host 'No Obsidian folder was chosen. Run Install again to add the note.' }
         Invoke-Item -LiteralPath $report
     } else {
         Write-Host 'Removing Internet Log...'
@@ -72,6 +94,7 @@ try {
         Write-Host 'Done. The checker has stopped and will not start again.'
         Write-Host 'Your saved log was kept in this folder. Delete the folder if you do not want it:'
         Write-Host "  $target"
+        Write-Host 'Any Obsidian note was kept too.'
     }
 } catch {
     Write-Host ''

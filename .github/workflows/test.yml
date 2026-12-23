@@ -17,10 +17,23 @@ jobs:
         run: |
           $folder = "$env:LOCALAPPDATA\InternetLog"
           function Show-State { Get-Content "$folder\data.js"; if (Test-Path "$folder\last-error.txt") { Get-Content "$folder\last-error.txt"; throw 'The checker hit an error' } }
-          cmd /c "Install.cmd < nul"; if ($LASTEXITCODE) { throw 'Install failed' }
+          $vault = "$env:TEMP\My Vault"; [void](mkdir $vault)
+          cmd /c "Install.cmd -NoteFolder ""$vault"" < nul"; if ($LASTEXITCODE) { throw 'Install failed' }
           Start-Sleep 15; Show-State
           if ((Get-Content "$folder\data.js" -Raw) -notmatch '"status":"online"') { throw 'Not reported as online' }
-          powershell -ExecutionPolicy Bypass -File setup.ps1 -Action Install; if ($LASTEXITCODE) { throw 'Reinstall failed' }
+          Get-Content "$vault\Internet Log - *.md" -ErrorAction Stop
+          # Reinstall through the real folder picker, pressing Enter to accept the remembered folder
+          $setup = Start-Process powershell '-ExecutionPolicy Bypass -File setup.ps1 -Action Install' -PassThru
+          [void]$setup.Handle
+          $keys = New-Object -ComObject WScript.Shell; $picked = $false
+          foreach ($i in 1..60) {
+            if ($setup.HasExited) { break }
+            if (-not $picked -and $keys.AppActivate('Browse For Folder')) { Start-Sleep 1; $keys.SendKeys('{ENTER}'); $picked = $true }
+            Start-Sleep 1
+          }
+          "Picker shown: $picked"
+          if (-not $setup.HasExited -or $setup.ExitCode) { throw 'Reinstall failed' }
+          if ((Get-Content "$folder\note-folder.txt" -Raw) -ne $vault) { throw 'The note folder was not remembered' }
           Show-State
           powershell -ExecutionPolicy Bypass -File setup.ps1 -Action Uninstall; if ($LASTEXITCODE) { throw 'Uninstall failed' }
           Start-Sleep 3
