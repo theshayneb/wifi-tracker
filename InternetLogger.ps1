@@ -327,7 +327,12 @@ function Measure-Direction([string]$Way) {
         if ($total -le $base) { return }
         [int][Math]::Max(1, ($total - $base) * 8 / ($elapsed - $baseTime) / 1000)
     } finally {
-        $cancel.Cancel(); $client.Dispose(); $cancel.Dispose()
+        $cancel.Cancel()
+        # Close downloads still in progress, or they would carry on and slow the next test.
+        foreach ($slot in $slots) {
+            if ($slot.request -and $slot.request.Status -eq 'RanToCompletion') { $slot.request.Result.Dispose() }
+        }
+        $client.Dispose(); $cancel.Dispose()
         if ($payload) { $payload.Dispose() }
     }
 }

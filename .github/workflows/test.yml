@@ -17,6 +17,14 @@ jobs:
         run: |
           . ./InternetLogger.ps1 -LoadOnly
           $r = Measure-Speed; $r | Format-List
+          # Cross-check the upload against what the network adapter says it sent
+          $nic = [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object Name -eq (Get-Link).id
+          $before = $nic.GetIPStatistics().BytesSent; $clock = [Diagnostics.Stopwatch]::StartNew()
+          $up = Measure-Direction 'up'; $seconds = $clock.Elapsed.TotalSeconds
+          "Upload measured $up; adapter average over the whole test $([int](($nic.GetIPStatistics().BytesSent - $before) * 8 / 1e6 / $seconds)) in $([int]$seconds) s"
+          Start-Sleep 1; $before = $nic.GetIPStatistics().BytesReceived; Start-Sleep 2
+          $left = $nic.GetIPStatistics().BytesReceived - $before; "Received after the tests ended: $left bytes"
+          if ($left -gt 5000000) { throw 'A test carried on in the background' }
           "Router id found: $([bool](Get-RouterId (Get-Link)))"
           if (-not $r) { throw 'No result from the speed site' }
   test:

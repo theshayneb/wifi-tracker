@@ -1,5 +1,5 @@
 """Pretends to be the speed test site, at a fixed total speed: speed-server.py PORT MBPS"""
-import re, sys, threading, time
+import re, socket, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 rate, lock, free_at = float(sys.argv[2]) * 125000, threading.Lock(), 0.0
 def wait(n):
@@ -23,4 +23,10 @@ class H(BaseHTTPRequestHandler):
     def handle(self):
         try: super().handle()
         except OSError: pass
-ThreadingHTTPServer(('127.0.0.1', int(sys.argv[1])), H).serve_forever()
+class Server(ThreadingHTTPServer):
+    def server_bind(self):
+        # Without a limit, one computer talking to itself hides megabytes in buffers,
+        # which a real internet connection does not do.
+        self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 262144)
+        super().server_bind()
+Server(('127.0.0.1', int(sys.argv[1])), H).serve_forever()
