@@ -26,7 +26,23 @@ Set-Content "$d/data.js" 'junk'; Is 'recovers from backup' (Read-Log).watched.Co
 $l=New-Log; $l.computer='MY_PC'; $noon=([DateTimeOffset](Get-Date '2026-03-10 12:00')).ToUnixTimeSeconds()
 Is 'empty note' ((Format-Note $l $noon) -match 'No drops recorded yet') True
 $t=New-Tracker; Run $l $t ($noon-7200) ($noon-7000) ''; Run $l $t ($noon-6995) ($noon-6820) 'internet'; Run $l $t ($noon-6815) ($noon-6000) ''
+function Speed($ago,$down,$up,$link,$vpn=$false){ [void]$l.speeds.Add([pscustomobject]@{time=$noon-$ago;down=$down;up=$up;kind='wifi';link=$link;vpn=$vpn}) }
+Speed 90000 540 480 866; Speed 7100 85 60 120; Speed 3600 600 500 866
+Add-LinkSample $l ([pscustomobject]@{kind='wifi';speed=800}) ($noon-60); Add-LinkSample $l ([pscustomobject]@{kind='wifi';speed=600}) ($noon-10)
+Is 'link average' "$($l.links.Count) $($l.links[0].sum/$l.links[0].count)" '1 700'
+$l.speedState='ready'
 $n=Format-Note $l $noon
+Is 'typical speed' ($n.Contains('**Typical download:** 540 Mbps')) True
+Is 'slow count' ($n.Contains('**Slow results:** 1 of 3 tests')) True
+Is 'slow entry' ($n.Contains('slow: 85 Mbps down, 60 Mbps up**')) True
+Is 'slow reason' ($n.Contains('looks like a Wi-Fi problem')) True
+Is 'newest first' ($n.IndexOf('couldn''t reach the internet') -lt $n.IndexOf('slow: 85')) True
+$s=New-Log; $s.computer='PC'; $when=@()
+foreach($m in 0..2879){ $at=(Get-Date '2026-03-10').AddMinutes($m); if(Test-SpeedDue $s $at){ $when+=$at; [void]$s.speeds.Add([pscustomobject]@{time=([DateTimeOffset]$at).ToUnixTimeSeconds()}) } }
+Is 'two tests a day' $when.Count 4
+Is 'in daytime and evening' (@($when | Where-Object { $_.Hour -ge 8 -and $_.Hour -lt 13 }).Count, @($when | Where-Object { $_.Hour -ge 17 -and $_.Hour -lt 22 }).Count) '2 2'
+$s=New-Log; $s.computer='PC'; Is 'late start still tests' (Test-SpeedDue $s (Get-Date '2026-03-10 23:00')) True
+$l.updated=Get-Epoch; [void](Save-Log $l); Is 'speeds saved' "$((Read-Log).speeds.Count) $((Read-Log).speeds[1].down)" '3 85'
 Is 'note title' ($n.StartsWith('# Internet Log - MY\_PC')) True
 Is 'note totals' ($n.Contains('**Today:** 1 drop, 3 minutes offline')) True
 Is 'note cause' ($n.Contains("router couldn't reach the internet.")) True

@@ -1,12 +1,14 @@
 # Used by Install.cmd and Uninstall.cmd. Affects only your own Windows account.
-# -NoteFolder skips the folder picker.
-param([ValidateSet('Install', 'Uninstall')][string]$Action = 'Install', [string]$NoteFolder)
+# -NoteFolder skips the folder picker, and -HomeNetwork skips the network question.
+param([ValidateSet('Install', 'Uninstall')][string]$Action = 'Install', [string]$NoteFolder,
+      [ValidateSet('Ask', 'Yes', 'No')][string]$HomeNetwork = 'Ask')
 $ErrorActionPreference = 'Stop'
 
 $target   = Join-Path $env:LOCALAPPDATA 'InternetLog'
 $logger   = Join-Path $target 'InternetLogger.ps1'
 $report   = Join-Path $target 'report.html'
 $setting  = Join-Path $target 'note-folder.txt'
+$homeFile = Join-Path $target 'home-network.txt'
 $stopFile = Join-Path $target 'stop.flag'
 $startup  = Join-Path ([Environment]::GetFolderPath('Startup')) 'Internet Log.lnk'
 $desktop  = Join-Path ([Environment]::GetFolderPath('Desktop')) 'My Internet Log.lnk'
@@ -44,6 +46,21 @@ try {
             Write-Host 'Choose a folder in your Obsidian vault in the window that opens.'
             $NoteFolder = Select-NoteFolder $current
         } elseif (-not (Test-Path -LiteralPath $NoteFolder -PathType Container)) { throw "There is no folder at $NoteFolder" }
+        # Speed tests run only on the home network, recognised by its router.
+        $routerId = & { . (Join-Path $PSScriptRoot 'InternetLogger.ps1') -LoadOnly; Get-RouterId (Get-Link) }
+        $savedId = if (Test-Path -LiteralPath $homeFile) { [IO.File]::ReadAllText($homeFile).Trim() }
+        if ($routerId -and $routerId -ne $savedId) {
+            while ($HomeNetwork -eq 'Ask') {
+                Write-Host ''
+                Write-Host 'Speed tests run twice a day on your home network only, using up to about 1 GB each.'
+                switch -Regex (Read-Host 'Are you connected to your home network right now? Type Y or N, then press Enter') {
+                    '^\s*y' { $HomeNetwork = 'Yes' }
+                    '^\s*n' { $HomeNetwork = 'No' }
+                }
+            }
+            if ($HomeNetwork -eq 'Yes') { $savedId = $routerId }
+        }
+
         Stop-Logger
         [void](New-Item -ItemType Directory -Path $target -Force)
         foreach ($name in 'InternetLogger.ps1', 'report.html') {
@@ -52,6 +69,7 @@ try {
         }
 
         if ($NoteFolder) { [IO.File]::WriteAllText($setting, $NoteFolder) }
+        if ($savedId) { [IO.File]::WriteAllText($homeFile, $savedId) }
 
         $shell = New-Object -ComObject WScript.Shell
         $link = $shell.CreateShortcut($startup)
@@ -83,6 +101,8 @@ try {
         Write-Host 'Open "My Internet Log" on your desktop any time to see it.'
         if ($NoteFolder) { Write-Host "Your Obsidian note is saved in: $NoteFolder" }
         else { Write-Host 'No Obsidian folder was chosen. Run Install again to add the note.' }
+        if ($savedId) { Write-Host 'Speed tests will run twice a day on your home network.' }
+        else { Write-Host 'Speed tests are off. Run Install again while on your home network to turn them on.' }
         Invoke-Item -LiteralPath $report
     } else {
         Write-Host 'Removing Internet Log...'

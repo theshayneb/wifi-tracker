@@ -1,7 +1,8 @@
 # Internet Log
 
 Keeps a plain-English record of every time your internet drops: when, for how
-long, and whether it was the Wi-Fi, the router or the internet service. For
+long, and whether it was the Wi-Fi, the router or the internet service. It also
+tests your speed twice a day and logs the times it was low. For
 Windows 10 and 11, with nothing extra to install.
 
 ![Example log with made-up data](docs/screenshot.png)
@@ -14,7 +15,9 @@ Windows 10 and 11, with nothing extra to install.
 4. If Windows shows a blue warning, choose **More info**, then **Run anyway**.
 5. Choose your Obsidian vault, or a folder inside it. Choose **Cancel** if you
    don't want a note.
-6. Your log opens when setup finishes.
+6. Type **Y** if you're on your home network, or **N** if not, then press Enter.
+   Speed tests run only at home, so do this step at home to turn them on.
+7. Your log opens when setup finishes.
 
 It then runs quietly and starts by itself when you sign in.
 
@@ -42,6 +45,18 @@ one computer point to that computer or where it sits.
 ## Remove it
 
 1. Double-click **Uninstall** in the extracted folder.
+
+## Speed
+
+- **Speed tests** run twice a day at varying times, once in the daytime and once
+  in the evening. Each uses up to about 1 GB. They're skipped away from home.
+- **Slow** means under 300 Mbps down or up, on a 1,000 Mbps plan. To change
+  either number, edit `$LowSpeed` and `$PlanSpeed` near "Speed tests" in
+  `InternetLogger.ps1`, and `LOW` and `PLAN` in `report.html`, then run Install.
+- **Wi-Fi link** is the connection between the computer and the router. It's read
+  every minute and uses no data. Real speeds are normally well below it.
+- If you replace your router, run Install again at home.
+- A work VPN or security software can make the laptop look slower than it is.
 
 ## Good to know
 

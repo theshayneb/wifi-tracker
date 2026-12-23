@@ -39,6 +39,10 @@ ol { padding-left:22px; margin:8px 0 14px; }
   <div class="tiles" id="tiles"></div>
   <div class="facts" id="facts"></div>
 
+  <h2>Speed <span class="soft">(last 7 days)</span></h2>
+  <div class="tiles" id="speedTiles"></div>
+  <div class="facts" id="speedFacts"></div>
+
   <h2>Compare my two computers</h2>
   <div class="card">
     <div id="verdict" role="status"></div>
@@ -58,7 +62,7 @@ ol { padding-left:22px; margin:8px 0 14px; }
 
   <h2>What happened</h2>
   <div id="diary"></div>
-  <button id="more" class="noprint" hidden>Show older drops</button>
+  <button id="more" class="noprint" hidden>Show older entries</button>
 </main>
 <script>
 'use strict';
@@ -110,6 +114,47 @@ function tile(title, list) {
   return t;
 }
 
+const PLAN = 1000, LOW = 300;   // Mbps; keep in step with InternetLogger.ps1
+const isSlow = t => t.down < LOW || t.up < LOW;
+const typical = list => [...list].sort((a, b) => a - b)[Math.floor((list.length - 1) / 2)];
+const mbps = n => Math.round(n).toLocaleString() + ' Mbps';
+function slowReason(t) {
+  if (t.vpn) return 'A VPN was on, which can slow things down, so this may not be your connection\'s true speed.';
+  const weak = t.link > 0 && t.link < 500;
+  if (t.kind === 'cable') return weak
+    ? 'The network cable was only linked at ' + mbps(t.link) + ', which points to the cable or the port it\'s plugged into.'
+    : 'The network cable link was fine, which points to the router, the internet provider or a busy network.';
+  if (weak) return 'The Wi-Fi link was weak too (' + mbps(t.link) + '), so this looks like a Wi-Fi problem.';
+  return t.link > 0 ? 'The Wi-Fi link looked fine (' + mbps(t.link) + '), which points to the router, the internet provider or a busy network.'
+    : 'The Wi-Fi link speed was not available, so the cause is unclear.';
+}
+function busiest(times) {
+  const byHour = Array(24).fill(0); times.forEach(t => byHour[new Date(t * 1000).getHours()]++);
+  const pairs = byHour.map((c, h) => c + byHour[(h + 1) % 24]), best = pairs.indexOf(Math.max(...pairs));
+  return 'between ' + hour(best) + ' and ' + hour(best + 2) + ' (' + pairs[best] + ' of ' + times.length + ')';
+}
+const fact = ([a, b]) => { const p = el('p'); p.append(el('span', a, 'soft'), b); return p; };
+
+function drawSpeed(nowSec) {
+  const week = nowSec - 7 * 86400, all = log.speeds || [], tests = all.filter(t => t.time >= week);
+  const links = (log.links || []).filter(l => l.kind === 'wifi' && l.hour >= week).map(l => ({ hour: l.hour, avg: l.sum / l.count }));
+  const box = (title, value, sub) => { const t = el('div', '', 'tile'); t.append(el('span', title, 'soft'), el('strong', value), el('span', sub, 'soft')); return t; };
+  const get = k => tests.length ? mbps(typical(tests.map(t => t[k]))) : 'No tests yet';
+  $('speedTiles').replaceChildren(
+    box('Typical download', get('down'), 'Your plan: ' + mbps(PLAN)), box('Typical upload', get('up'), 'Your plan: ' + mbps(PLAN)),
+    box('Typical Wi-Fi link', links.length ? mbps(typical(links.map(l => l.avg))) : 'No readings', 'Computer to router'));
+  const facts = [];
+  if (tests.length) facts.push(['Slow results: ', tests.filter(isSlow).length + ' of ' + plural(tests.length, 'test') + ' (under ' + mbps(LOW) + ').']);
+  const slow = all.filter(t => t.time >= nowSec - 30 * 86400 && isSlow(t));
+  if (slow.length >= 3) facts.push(['Slow results happen most: ', busiest(slow.map(t => t.time)) + ' in the last 30 days.']);
+  if (links.length) { const w = links.reduce((a, b) => b.avg < a.avg ? b : a); facts.push(['Weakest hour for Wi-Fi: ', mbps(w.avg) + ', ' + dayName(w.hour) + ' around ' + time(w.hour) + '.']); }
+  if (all.length) { const t = all[all.length - 1]; facts.push(['Latest test: ', mbps(t.down) + ' down, ' + mbps(t.up) + ' up, ' + dayName(t.time) + ' at ' + time(t.time) + '.']); }
+  if (log.speedState === 'away') facts.push(['Speed tests: ', 'paused because this isn\'t your home network.']);
+  else if (log.speedState !== 'ready') facts.push(['Speed tests: ', 'off. Run Install while connected to your home network to turn them on.']);
+  else facts.push(['Speed tests: ', 'run twice a day while the computer is on, once in the daytime and once in the evening.']);
+  $('speedFacts').replaceChildren(...facts.map(fact));
+}
+
 function draw() {
   const nowSec = Date.now() / 1000, live = nowSec - log.updated < 150;
   $('computer').textContent = log.computer;
@@ -140,22 +185,25 @@ function draw() {
     if (recent.length >= 3 && hours >= 1) facts.push(['How often: ', 'about once every ' + length(hours * 3600 / recent.length) + ' while the computer was on.']);
   }
   if (recent.length >= 5) {
-    const byHour = Array(24).fill(0); recent.forEach(o => byHour[new Date(o.start * 1000).getHours()]++);
-    const pairs = byHour.map((c, h) => c + byHour[(h + 1) % 24]), best = pairs.indexOf(Math.max(...pairs));
-    facts.push(['Most drops happen: ', 'between ' + hour(best) + ' and ' + hour(best + 2) + ' (' + pairs[best] + ' of ' + recent.length + ').']);
+    facts.push(['Most drops happen: ', busiest(recent.map(o => o.start)) + '.']);
   }
   facts.push(['Time checked: ', length(Math.max(60, hours * 3600)) + ' in the last 30 days. Time asleep or switched off isn\'t counted.']);
   if (log.note === 'problem') facts.push(['Obsidian note: ', 'couldn\'t be saved. If your vault has moved, run Install again and choose its new folder.']);
-  $('facts').replaceChildren(...facts.map(([a, b]) => { const p = el('p'); p.append(el('span', a, 'soft'), b); return p; }));
+  $('facts').replaceChildren(...facts.map(fact));
 
-  const list = [...log.outages].reverse(), diary = $('diary');
+  drawSpeed(nowSec);
+  const list = [...log.outages, ...(log.speeds || []).filter(isSlow)].sort((a, b) => (b.start || b.time) - (a.start || a.time)), diary = $('diary');
   diary.replaceChildren();
-  if (!list.length) diary.append(el('p', 'No drops recorded yet. They\'ll appear here when they happen.', 'soft'));
+  if (!list.length) diary.append(el('p', 'No drops or slow speeds recorded yet. They\'ll appear here when they happen.', 'soft'));
   let day = '';
   for (const o of list.slice(0, shown)) {
-    const d = dayName(o.start);
+    const at = o.start || o.time, d = dayName(at);
     if (d !== day) { diary.append(el('div', d, 'day')); day = d; }
     const row = el('div', '', 'entry'), body = el('div');
+    if (o.time) {
+      body.append(el('b', 'Slow: ' + mbps(o.down) + ' down, ' + mbps(o.up) + ' up'), el('p', slowReason(o)));
+      row.append(el('time', time(at)), body); diary.append(row); continue;
+    }
     const long = length(endOf(o, log) - o.start);
     body.append(el('b', o.end ? 'Offline for ' + (o.cutOff ? 'at least ' : '') + long : 'Offline now, ' + long + ' so far'));
     body.append(el('p', LONG[o.cause] || LONG.unclear));
@@ -193,6 +241,10 @@ function compare() {
     if (share >= 0.7) say('This points to something they share, such as the router, modem or internet provider, not the computers themselves.');
     else if (share <= 0.3) say('This points to the computers or where they sit, such as a weak signal or a Wi-Fi adapter problem, and less to the router or provider.');
     else say('It\'s a mix. There may be a shared problem and a separate one on ' + (mine.only >= theirs.only ? log.computer : other.computer) + '.');
+  }
+  for (const l of [log, other]) {
+    const s = (l.speeds || []).filter(t => t.time >= l.updated - 30 * 86400);
+    if (s.length) say(l.computer + ' typical speed: ' + mbps(typical(s.map(t => t.down))) + ' down, ' + mbps(typical(s.map(t => t.up))) + ' up (last 30 days).');
   }
   if (log.network && other.network && log.network !== other.network)
     say('Check that both were in the same place: this computer is on "' + log.network + '" and the other was on "' + other.network + '".', 'soft');

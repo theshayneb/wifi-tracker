@@ -3,6 +3,22 @@ on: [push, pull_request]
 permissions:
   contents: read
 jobs:
+  speed:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reads a known speed correctly
+        run: ./tests/speed.ps1
+      - name: Real test against the speed site
+        run: |
+          . ./InternetLogger.ps1 -LoadOnly
+          $r = Measure-Speed; $r | Format-List
+          "Router id found: $([bool](Get-RouterId (Get-Link)))"
+          if (-not $r) { throw 'No result from the speed site' }
   test:
     runs-on: windows-latest
     timeout-minutes: 10
@@ -18,12 +34,14 @@ jobs:
           $folder = "$env:LOCALAPPDATA\InternetLog"
           function Show-State { Get-Content "$folder\data.js"; if (Test-Path "$folder\last-error.txt") { Get-Content "$folder\last-error.txt"; throw 'The checker hit an error' } }
           $vault = "$env:LOCALAPPDATA\My Vault"; [void](mkdir $vault)
-          cmd /c "Install.cmd -NoteFolder ""$vault"" < nul"; if ($LASTEXITCODE) { throw 'Install failed' }
+          cmd /c "Install.cmd -NoteFolder ""$vault"" -HomeNetwork Yes < nul"; if ($LASTEXITCODE) { throw 'Install failed' }
           Start-Sleep 15; Show-State
           if ((Get-Content "$folder\data.js" -Raw) -notmatch '"status":"online"') { throw 'Not reported as online' }
           Get-Content "$vault\Internet Log - *.md" -ErrorAction Stop
           # Reinstall through the real folder picker, pressing Enter to accept the remembered folder
-          $setup = Start-Process powershell '-ExecutionPolicy Bypass -File setup.ps1 -Action Install' -PassThru
+          $saved = Test-Path "$folder\home-network.txt"; "Home network saved: $saved"
+          $answer = if ($saved) { 'Ask' } else { 'No' }
+          $setup = Start-Process powershell ('-ExecutionPolicy Bypass -File setup.ps1 -Action Install -HomeNetwork ' + $answer) -PassThru
           [void]$setup.Handle
           $keys = New-Object -ComObject WScript.Shell; $picked = $false
           foreach ($i in 1..60) {
