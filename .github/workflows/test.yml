@@ -39,10 +39,16 @@ jobs:
           Set-Content "$copy\InternetLogger.ps1" $code
           Set-Content "$copy\home-network.txt" (& { . ./InternetLogger.ps1 -LoadOnly; Get-RouterId (Get-Link) })
           $checker = Start-Process powershell "-ExecutionPolicy Bypass -File `"$copy\InternetLogger.ps1`"" -PassThru
-          Start-Sleep 50; Set-Content "$copy\stop.flag" 'stop'; [void]$checker.WaitForExit(30000)
+          # Meanwhile, act as KeyShare writing its log
+          [void](mkdir "$env:APPDATA\KeyShare" -Force); $ks = "$env:APPDATA\KeyShare\log.txt"
+          $line = { param($t) [IO.File]::AppendAllText($ks, "$((Get-Date).ToString('yyyy-MM-dd HH:mm:ss.fff')) INFO $t`r`n") }
+          & $line 'KeyShare started'; & $line 'Connected to LAPTOP (10.0.0.5:47832, KeyShare 1.8.3)'; Start-Sleep 25
+          & $line 'Link to LAPTOP stalled: no answer for 2.5 s'; Start-Sleep 4; & $line 'Link to LAPTOP recovered'
+          Start-Sleep 21; Set-Content "$copy\stop.flag" 'stop'; [void]$checker.WaitForExit(30000)
           if (Test-Path "$copy\last-error.txt") { Get-Content "$copy\last-error.txt"; throw 'The checker hit an error' }
           $text = Get-Content "$copy\data.js" -Raw; $text
           $log = $text.Substring(22).TrimEnd().TrimEnd(';') | ConvertFrom-Json
+          if (@($log.keyShare).Count -ne 1 -or -not $log.keyShare[0].end -or @($log.keyShareView.entries).Count -ne 1) { throw 'The KeyShare freeze was not picked up' }
           if (@($log.speeds).Count -ne 1 -or @($log.outages).Count -or @($log.watched).Count -ne 1) { throw 'Expected one test, no drops and no gaps' }
   test:
     runs-on: windows-latest

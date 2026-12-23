@@ -51,6 +51,41 @@ $v=Join-Path $d ('V' + [char]0xE5 + 'ult'); [void](New-Item -ItemType Directory 
 Is 'note saved' "$(Save-Note $l) $(Test-Path "$v/Internet Log - MY_PC.md")" 'ok True'
 Remove-Item $v -Recurse; Is 'vault missing' "$(Save-Note $l) $(Test-Path $v)" 'problem False'
 $n
+
+# KeyShare: a made-up log in KeyShare's own wording
+$KeyShareRoot=$d; [void](New-Item -ItemType Directory "$d/KeyShare" -Force); $ks="$d/KeyShare/log.txt"
+$b=(Get-Epoch) - 7200; $b-=$b%3600
+function At($s,$text){ "$((Get-LocalTime ($b+$s)).ToString('yyyy-MM-dd HH:mm:ss')).123 INFO $text" }
+$l=New-Log; $l.computer='DESK'; $l.updated=$b+9000
+[void]$l.watched.Add([pscustomobject]@{from=$b+100;to=$b+3000}); [void]$l.watched.Add([pscustomobject]@{from=$b+5000;to=$b+9000})
+[void]$l.outages.Add([pscustomobject]@{start=$b+1000;end=$b+1060;cause='wifi';network='';wifiToo=$false;cutOff=$false;reason=''})
+[void]$l.hiccups.Add([pscustomobject]@{start=$b+500;end=$b+504})
+[IO.File]::WriteAllLines("$ks.old",[string[]]@((At 10 'KeyShare started'),(At 12 'Connected to LAP (2) (10.0.0.5:4000, KeyShare 1.8.3)'),(At 50 'Link to LAP (2) stalled: no answer for 2.5 s'),(At 53 'Link to LAP (2) recovered')))
+[IO.File]::WriteAllLines($ks,[string[]]@(
+ (At 503 'Link to LAP (2) stalled: no answer for 2.5 s'),(At 507 'Link to LAP (2) recovered'),
+ (At 600 'Network to LAP (2): typical delay 5 ms, worst 850 ms, 3 of 60 checks over 100 ms'),
+ (At 1003 'Link to LAP (2) stalled: no answer for 2.5 s'),(At 1045 'Disconnected from LAP (2) after 16 min: nothing heard for 45 s (the other PC asleep or off the network?)'),
+ (At 1065 'Connected to LAP (2) (10.0.0.5:4000, KeyShare 1.8.3)'),
+ (At 1500 'Link to LAP (2) stalled: no answer for 2.5 s'),(At 1506 'Connected to LAP (2) (10.0.0.5:4001, KeyShare 1.8.3)'),(At 1507 'Disconnected from LAP (2) after 7 min: it reconnected from 10.0.0.5:4001'),
+ (At 1600 'Disconnected from LAP (2) after 1 min: the other PC closed it: KeyShare was stopped'),(At 1700 'Connected to LAP (2) (10.0.0.5:4000, KeyShare 1.8.3)'),
+ (At 2000 'Disconnected from LAP (2) after 5 min: the network stopped delivering (TCP timeout)'),(At 2900 'Connected to LAP (2) (10.0.0.5:4000, KeyShare 1.8.3)'),
+ (At 5010 'Link to LAP (2) stalled: no answer for 2.5 s'),(At 5011 'Woke from sleep'),(At 5012 'Disconnected from LAP (2) after 1 h 2 min: woke from sleep'),(At 5013 'Connected to LAP (2) (10.0.0.5:4000, KeyShare 1.8.3)')))
+Is 'KeyShare read' (Update-KeyShare $l) True
+Update-KeyShareCauses $l
+Is 'KeyShare problems' (($l.keyShare | ForEach-Object { "$($_.kind):$($_.start-$b)-$($_.end-$b):$($_.why)" }) -join ' ') 'freeze:47-53:before freeze:500-507:hiccup lost:1000-1065:mine freeze:1497-1506:other lost:2000-2900:other'
+Is 'nothing new' (Update-KeyShare $l) False
+[IO.File]::AppendAllText($ks,(At 6000 'Link to LAP (2) stalled: no ans')); [void](Update-KeyShare $l); Is 'half a line waits' $l.keyShare.Count 5
+[IO.File]::AppendAllText($ks,"wer for 2.5 s`r`n"+(At 6004 'Link to LAP (2) recovered')+"`r`n"); [void](Update-KeyShare $l); Is 'then counts' "$($l.keyShare.Count) $($l.keyShare[5].end-$b)" '6 6004'
+Remove-Item "$ks.old"; Move-Item $ks "$ks.old"; [IO.File]::AppendAllText("$ks.old",(At 6100 'Link to LAP (2) stalled: no answer for 2.5 s')+"`r`n")
+[IO.File]::WriteAllText($ks,(At 6106 'Link to LAP (2) recovered')+"`r`n"); [void](Update-KeyShare $l); Is 'follows into a new file' "$($l.keyShare.Count) $($l.keyShare[6].end-$b)" '7 6106'
+Update-KeyShareCauses $l; $l.keyShareView=Get-KeyShareView $l ($b+9000)
+[void](Save-Log $l); $r=Read-Log; Is 'KeyShare saved' "$($r.keyShare.Count) $($r.keyShareFiles[0].pos) $($r.hiccups.Count) $($r.lag[0].worst)" "7 $((Get-Item $ks).Length) 1 850"
+$n=Format-Note $l ($b+9000)
+Is 'KeyShare note' ($n.Contains('**Lost connection:** 1 time') -and $n.Contains('**Short freezes:** 5') -and $n.Contains('**Long gaps not counted:** 1')) True
+$n
+$w=New-RouterWatch; $l=New-Log
+$s=100; foreach($a in 1,0,1,0,0,0,1,1){ Step-Router $l $w $s ([bool]$a); $s++ }
+Is 'router hiccup' "$($l.hiccups.Count) $($l.hiccups[0].start)-$($l.hiccups[0].end)" '1 103-106'
 Remove-Item $d -Recurse -Force
 "failures: $script:bad"
 if ($script:bad) { exit 1 }

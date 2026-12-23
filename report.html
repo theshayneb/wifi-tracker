@@ -43,12 +43,17 @@ ol { padding-left:22px; margin:8px 0 14px; }
   <div class="tiles" id="speedTiles"></div>
   <div class="facts" id="speedFacts"></div>
 
+  <div id="keyShare" hidden>
+    <h2>KeyShare <span class="soft">(last 7 days)</span></h2>
+    <div class="facts" id="keyShareFacts"></div>
+  </div>
+
   <h2>Compare my two computers</h2>
   <div class="card">
     <div id="verdict" role="status"></div>
     <div class="noprint">
       <div id="how">
-        <p style="margin:0">See whether both computers drop at the same moment.</p>
+        <p style="margin:0">See whether both computers drop at the same moment, and which one causes KeyShare problems.</p>
         <ol>
           <li>On the other computer, open its log and choose "Save a copy".</li>
           <li>Bring that file here by email, USB stick or shared folder.</li>
@@ -135,6 +140,8 @@ function busiest(times) {
 }
 const fact = ([a, b]) => { const p = el('p'); p.append(el('span', a, 'soft'), b); return p; };
 
+const when = e => e.start || e.time || e.at;
+
 function drawSpeed(nowSec) {
   const week = nowSec - 7 * 86400, all = log.speeds || [], tests = all.filter(t => t.time >= week);
   const links = (log.links || []).filter(l => l.kind === 'wifi' && l.hour >= week).map(l => ({ hour: l.hour, avg: l.sum / l.count }));
@@ -192,14 +199,21 @@ function draw() {
   $('facts').replaceChildren(...facts.map(fact));
 
   drawSpeed(nowSec);
-  const list = [...log.outages, ...(log.speeds || []).filter(isSlow)].sort((a, b) => (b.start || b.time) - (a.start || a.time)), diary = $('diary');
+  const ks = log.keyShareView || { facts: [], entries: [] };
+  $('keyShare').hidden = !ks.facts.length;
+  $('keyShareFacts').replaceChildren(...ks.facts.map(f => fact([f.name + ': ', f.text + '.'])));
+  const list = [...log.outages, ...ks.entries, ...(log.speeds || []).filter(isSlow)].sort((a, b) => when(b) - when(a)), diary = $('diary');
   diary.replaceChildren();
   if (!list.length) diary.append(el('p', 'No drops or slow speeds recorded yet. They\'ll appear here when they happen.', 'soft'));
   let day = '';
   for (const o of list.slice(0, shown)) {
-    const at = o.start || o.time, d = dayName(at);
+    const at = when(o), d = dayName(at);
     if (d !== day) { diary.append(el('div', d, 'day')); day = d; }
     const row = el('div', '', 'entry'), body = el('div');
+    if (o.title) {
+      body.append(el('b', o.title), ...[].concat(o.detail).map(t => el('p', t)));
+      row.append(el('time', time(at)), body); diary.append(row); continue;
+    }
     if (o.time) {
       body.append(el('b', 'Slow: ' + mbps(o.down) + ' down, ' + mbps(o.up) + ' up'), el('p', slowReason(o)));
       row.append(el('time', time(at)), body); diary.append(row); continue;
@@ -215,6 +229,35 @@ function draw() {
   }
   $('more').hidden = list.length <= shown;
   compare();
+}
+
+// For each KeyShare problem, which computer's own connection had trouble at that moment?
+function compareKeyShare(say) {
+  const problems = l => (l.keyShare || []).filter(e => e.why !== 'sleep' && e.end);
+  if (!problems(log).length && !problems(other).length) return;
+  const slack = 20;
+  const near = (a, b) => a.start <= b.start + slack && (a.end || Infinity) >= b.start - slack;
+  const all = [...problems(log), ...problems(other).filter(e => !problems(log).some(m => near(m, e) || near(e, m)))];
+  const watching = (l, e) => l.watched.some(w => w.from <= e.start - 10 && w.to >= e.start + 5);
+  const trouble = (l, e) => l.outages.some(o => (o.wifiToo || ['wifi', 'cable', 'router'].includes(o.cause)) && near(o, e))
+    || (l.hiccups || []).some(h => near(h, e)) || (l.keyShare || []).some(k => k.why === 'wifi' && near(k, e));
+  const n = { mine: 0, theirs: 0, both: 0, neither: 0, away: 0 };
+  for (const e of all) {
+    if (!watching(log, e) || !watching(other, e)) { n.away++; continue; }
+    const a = trouble(log, e), b = trouble(other, e);
+    n[a && b ? 'both' : a ? 'mine' : b ? 'theirs' : 'neither']++;
+  }
+  const total = n.mine + n.theirs + n.both + n.neither;
+  if (total) {
+    say('KeyShare: ' + plural(total, 'problem') + ' while both were on. ' + log.computer + '\'s own connection had trouble in ' + n.mine + ', ' +
+      other.computer + '\'s in ' + n.theirs + ', both in ' + n.both + ' and neither in ' + n.neither + '.');
+    const [top, count] = Object.entries(n).filter(([k]) => k !== 'away').sort((a, b) => b[1] - a[1])[0];
+    if (total >= 3 && count / total >= 0.5) say({
+      mine: 'Most point to ' + log.computer + '\'s Wi-Fi.', theirs: 'Most point to ' + other.computer + '\'s Wi-Fi.',
+      both: 'Most hit both at once, which points to the router.',
+      neither: 'Mostly, both connections looked fine, which points to a VPN, a firewall, KeyShare itself or interference too brief to catch.' }[top]);
+  }
+  if (n.away) say(plural(n.away, 'KeyShare problem') + ' couldn\'t be compared because one computer was asleep, off or not logging.', 'soft');
 }
 
 function compare() {
@@ -242,6 +285,7 @@ function compare() {
     else if (share <= 0.3) say('This points to the computers or where they sit, such as a weak signal or a Wi-Fi adapter problem, and less to the router or provider.');
     else say('It\'s a mix. There may be a shared problem and a separate one on ' + (mine.only >= theirs.only ? log.computer : other.computer) + '.');
   }
+  compareKeyShare(say);
   for (const l of [log, other]) {
     const s = (l.speeds || []).filter(t => t.time >= l.updated - 30 * 86400);
     if (s.length) say(l.computer + ' typical speed: ' + mbps(typical(s.map(t => t.down))) + ' down, ' + mbps(typical(s.map(t => t.up))) + ' up (last 30 days).');

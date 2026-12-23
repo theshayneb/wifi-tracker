@@ -58,6 +58,19 @@ one computer point to that computer or where it sits.
 - If you replace your router, run Install again at home.
 - A work VPN or security software can make the laptop look slower than it is.
 
+## KeyShare
+
+If you use [KeyShare](https://github.com/theshayneb/key-share) or KeyShare Lite,
+the log also shows each time KeyShare froze or lost the other computer, and what
+this computer's connection was doing at that moment. There's nothing to set up.
+
+- KeyShare talks directly between your computers through the router, so slow
+  internet or a provider outage alone shouldn't affect it.
+- To see which computer causes the problems, install this on both and use
+  **Open the other log**.
+- It only reads KeyShare's log (`%APPDATA%\KeyShare\log.txt`) and never changes it.
+- To catch brief hiccups, it also checks the router once a second.
+
 ## Good to know
 
 - It checks every 5 seconds, so a drop of only a few seconds can be missed.
