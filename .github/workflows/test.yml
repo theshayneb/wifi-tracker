@@ -17,7 +17,7 @@ jobs:
         run: |
           $folder = "$env:LOCALAPPDATA\InternetLog"
           function Show-State { Get-Content "$folder\data.js"; if (Test-Path "$folder\last-error.txt") { Get-Content "$folder\last-error.txt"; throw 'The checker hit an error' } }
-          $vault = "$env:TEMP\My Vault"; [void](mkdir $vault)
+          $vault = "$env:LOCALAPPDATA\My Vault"; [void](mkdir $vault)
           cmd /c "Install.cmd -NoteFolder ""$vault"" < nul"; if ($LASTEXITCODE) { throw 'Install failed' }
           Start-Sleep 15; Show-State
           if ((Get-Content "$folder\data.js" -Raw) -notmatch '"status":"online"') { throw 'Not reported as online' }
@@ -31,7 +31,7 @@ jobs:
             if (-not $picked -and $keys.AppActivate('Browse For Folder')) { Start-Sleep 1; $keys.SendKeys('{ENTER}'); $picked = $true }
             Start-Sleep 1
           }
-          "Picker shown: $picked"
+          "Picker shown: $picked, folder: $(Get-Content "$folder\note-folder.txt" -Raw)"
           if (-not $setup.HasExited -or $setup.ExitCode) { throw 'Reinstall failed' }
           if ((Get-Content "$folder\note-folder.txt" -Raw) -ne $vault) { throw 'The note folder was not remembered' }
           Show-State
