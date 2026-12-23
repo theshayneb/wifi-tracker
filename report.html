@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My Internet Log</title>
+<style>
+:root { color-scheme: light dark; --bg:#f3f5f4; --card:#fff; --ink:#18221f; --soft:#5a6763; --line:#dbe1de; --good:#17714a; --bad:#b3381f; --accent:#1d5f7a; }
+@media (prefers-color-scheme: dark) { :root { --bg:#121716; --card:#1b2220; --ink:#e8eeeb; --soft:#a0ada8; --line:#303b37; --good:#6ccb9c; --bad:#ff9478; --accent:#86c5e0; } }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 "Segoe UI",system-ui,sans-serif; }
+main { max-width:760px; margin:0 auto; padding:32px 20px 64px; }
+header { display:flex; justify-content:space-between; align-items:baseline; gap:16px; flex-wrap:wrap; }
+h1 { font-size:26px; margin:0; font-weight:600; }
+h2 { font-size:18px; margin:36px 0 8px; font-weight:600; }
+.soft { color:var(--soft); }
+.now { margin:16px 0 20px; font-size:18px; }
+.now b { font-weight:600; } .good { color:var(--good); } .bad { color:var(--bad); }
+.tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:12px; }
+.tile, .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:16px 18px; }
+.tile strong { display:block; font-size:28px; line-height:1.25; font-weight:600; }
+.facts { margin:16px 0 0; } .facts p { margin:4px 0; }
+.day { font-weight:600; margin:22px 0 6px; }
+.entry { display:grid; grid-template-columns:92px 1fr; gap:4px 14px; background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 16px; margin-bottom:8px; }
+.entry time { font-variant-numeric:tabular-nums; color:var(--soft); }
+.entry p { margin:2px 0 0; }
+.entry b { font-weight:600; }
+button { font:inherit; color:var(--accent); background:var(--card); border:1px solid var(--line); border-radius:6px; padding:8px 14px; cursor:pointer; margin:0 8px 8px 0; }
+button:hover { border-color:var(--accent); } button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+ol { padding-left:22px; margin:8px 0 14px; }
+@media (max-width:480px) { .entry { grid-template-columns:1fr; } }
+@media print { .noprint { display:none; } }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>My Internet Log</h1><span class="soft" id="computer"></span></header>
+  <p class="now" id="now" role="status">Loading...</p>
+  <div class="tiles" id="tiles"></div>
+  <div class="facts" id="facts"></div>
+
+  <h2>Compare my two computers</h2>
+  <div class="card">
+    <div id="verdict" role="status"></div>
+    <div class="noprint">
+      <div id="how">
+        <p style="margin:0">See whether both computers drop at the same moment.</p>
+        <ol>
+          <li>On the other computer, open its log and choose "Save a copy".</li>
+          <li>Bring that file here by email, USB stick or shared folder.</li>
+          <li>Choose "Open the other log" and pick the file.</li>
+        </ol>
+      </div>
+      <button id="save">Save a copy</button><button id="open">Open the other log</button>
+      <input type="file" id="file" accept=".json" hidden>
+    </div>
+  </div>
+
+  <h2>What happened</h2>
+  <div id="diary"></div>
+  <button id="more" class="noprint" hidden>Show older drops</button>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+let log = null, other = null, shown = 50, lastDrawn = '';
+
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; return e; };
+const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+const time = s => new Date(s * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const hour = h => new Date(2020, 0, 1, h % 24).toLocaleTimeString([], { hour: 'numeric' });
+const drops = n => n === 0 ? 'No drops' : plural(n, 'drop');
+
+function length(sec) {
+  sec = Math.max(1, Math.round(sec));
+  if (sec < 60) return plural(sec, 'second');
+  const min = Math.round(sec / 60);
+  if (min < 60) return plural(min, 'minute');
+  const h = Math.floor(min / 60), m = min % 60;
+  return plural(h, 'hour') + (m ? ' ' + plural(m, 'minute') : '');
+}
+function dayName(s) {
+  const d = new Date(s * 1000), today = new Date(), y = new Date(); y.setDate(y.getDate() - 1);
+  const full = d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+  if (d.toDateString() === today.toDateString()) return 'Today, ' + full;
+  if (d.toDateString() === y.toDateString()) return 'Yesterday, ' + full;
+  return full;
+}
+const SHORT = {
+  wifi: 'the computer lost its Wi-Fi connection', cable: 'the network cable connection dropped',
+  router: 'the router stopped responding', internet: 'the internet was down, but the Wi-Fi or cable was fine',
+  lookup: 'website names could not be looked up', unclear: 'no internet, exact cause unclear'
+};
+const LONG = {
+  wifi: 'Your computer lost its Wi-Fi connection.',
+  cable: 'The network cable connection dropped.',
+  router: 'Your computer was still connected, but the router stopped responding.',
+  internet: 'Your computer could reach the router, but the router couldn\'t reach the internet.',
+  lookup: 'The internet was reachable, but website names couldn\'t be looked up, so sites wouldn\'t load.',
+  unclear: 'Your computer was still connected, but the internet wasn\'t working. This router ignores checks, so the log can\'t tell whether the router or the internet service failed.'
+};
+const endOf = (o, l) => o.end || l.updated;
+const offline = (list, l) => list.reduce((t, o) => t + endOf(o, l) - o.start, 0);
+const watchedSince = (l, from) => l.watched.reduce((t, w) => t + Math.max(0, w.to - Math.max(w.from, from)), 0);
+
+function tile(title, list) {
+  const t = el('div', '', 'tile');
+  t.append(el('span', title, 'soft'), el('strong', drops(list.length)),
+           el('span', list.length ? length(offline(list, log)) + ' offline' : 'Nothing recorded', 'soft'));
+  return t;
+}
+
+function draw() {
+  const nowSec = Date.now() / 1000, live = nowSec - log.updated < 150;
+  $('computer').textContent = log.computer;
+
+  const now = $('now'), open = log.outages.find(o => !o.end);
+  now.textContent = '';
+  if (!live) {
+    now.append('Right now: ', el('b', 'Not checking', 'bad'),
+      '. The last check was ' + dayName(log.updated) + ' at ' + time(log.updated) + '. Sign out and back in to restart it.');
+  } else if (open) {
+    now.append('Right now: ', el('b', 'Offline', 'bad'), ' since ' + time(open.start));
+  } else if (log.status === 'online') {
+    const via = log.link === 'cable' ? ' by network cable' : log.link === 'wifi' ? ' by Wi-Fi' : '';
+    now.append('Right now: ', el('b', 'Online', 'good'), via + (log.network ? ' (' + log.network + ')' : ''));
+  } else now.append('Right now: ', el('b', 'Checking...'));
+
+  const midnight = new Date().setHours(0, 0, 0, 0) / 1000, weekAgo = nowSec - 7 * 86400, monthAgo = nowSec - 30 * 86400;
+  const since = t => log.outages.filter(o => o.start >= t);
+  $('tiles').replaceChildren(tile('Today', since(midnight)), tile('Last 7 days', since(weekAgo)), tile('Last 30 days', since(monthAgo)));
+
+  const facts = [], recent = since(monthAgo), hours = watchedSince(log, monthAgo) / 3600;
+  if (recent.length) {
+    const counts = {}; recent.forEach(o => counts[o.cause] = (counts[o.cause] || 0) + 1);
+    const [cause, n] = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
+    facts.push(['Most common cause: ', SHORT[cause] + ' (' + n + ' of ' + recent.length + ').']);
+    const longest = recent.reduce((a, b) => endOf(b, log) - b.start > endOf(a, log) - a.start ? b : a);
+    facts.push(['Longest drop: ', length(endOf(longest, log) - longest.start) + ', ' + dayName(longest.start) + ' at ' + time(longest.start) + '.']);
+    if (recent.length >= 3 && hours >= 1) facts.push(['How often: ', 'about once every ' + length(hours * 3600 / recent.length) + ' while the computer was on.']);
+  }
+  if (recent.length >= 5) {
+    const byHour = Array(24).fill(0); recent.forEach(o => byHour[new Date(o.start * 1000).getHours()]++);
+    const pairs = byHour.map((c, h) => c + byHour[(h + 1) % 24]), best = pairs.indexOf(Math.max(...pairs));
+    facts.push(['Most drops happen: ', 'between ' + hour(best) + ' and ' + hour(best + 2) + ' (' + pairs[best] + ' of ' + recent.length + ').']);
+  }
+  facts.push(['Time checked: ', length(Math.max(60, hours * 3600)) + ' in the last 30 days. Time asleep or switched off isn\'t counted.']);
+  $('facts').replaceChildren(...facts.map(([a, b]) => { const p = el('p'); p.append(el('span', a, 'soft'), b); return p; }));
+
+  const list = [...log.outages].reverse(), diary = $('diary');
+  diary.replaceChildren();
+  if (!list.length) diary.append(el('p', 'No drops recorded yet. They\'ll appear here when they happen.', 'soft'));
+  let day = '';
+  for (const o of list.slice(0, shown)) {
+    const d = dayName(o.start);
+    if (d !== day) { diary.append(el('div', d, 'day')); day = d; }
+    const row = el('div', '', 'entry'), body = el('div');
+    const long = length(endOf(o, log) - o.start);
+    body.append(el('b', o.end ? 'Offline for ' + (o.cutOff ? 'at least ' : '') + long : 'Offline now, ' + long + ' so far'));
+    body.append(el('p', LONG[o.cause] || LONG.unclear));
+    if (o.wifiToo) body.append(el('p', 'The Wi-Fi connection dropped as well before it was over.'));
+    if (o.cutOff) body.append(el('p', 'It was still offline when the computer went to sleep or was switched off.'));
+    if (o.reason) body.append(el('p', 'Windows\' own note: "' + o.reason + '"', 'soft'));
+    if (o.network) body.append(el('p', 'Network: ' + o.network, 'soft'));
+    row.append(el('time', time(o.start)), body); diary.append(row);
+  }
+  $('more').hidden = list.length <= shown;
+  compare();
+}
+
+function compare() {
+  const box = $('verdict'); box.replaceChildren();
+  $('how').hidden = !!other;
+  if (!other) return;
+  const slack = 120;   // the two clocks may differ slightly
+  const watching = (l, o, end) => l.watched.some(w => w.from <= o.start && w.to >= end);
+  const match = (l, o, end) => l.outages.some(x => x.start <= end + slack && endOf(x, l) >= o.start - slack);
+  const split = (a, b) => {
+    const r = { both: 0, only: 0 };
+    a.outages.forEach(o => { const e = endOf(o, a); if (match(b, o, e)) r.both++; else if (watching(b, o, e)) r.only++; });
+    return r;
+  };
+  const mine = split(log, other), theirs = split(other, log);
+  const both = Math.min(mine.both, theirs.both), total = both + mine.only + theirs.only;
+  const say = (t, c) => box.append(el('p', t, c));
+  if (total < 3) {
+    say('Not enough to compare yet. Only ' + drops(total).toLowerCase() + ' happened while both computers were on. Keep both running for a few more days.');
+  } else {
+    const p = el('p'); p.append(el('b', 'Both dropped together ' + both + ' of ' + total + ' times.')); box.append(p);
+    say('Only ' + log.computer + ': ' + mine.only + '. Only ' + other.computer + ': ' + theirs.only + '.');
+    const share = both / total;
+    if (share >= 0.7) say('This points to something they share, such as the router, modem or internet provider, not the computers themselves.');
+    else if (share <= 0.3) say('This points to the computers or where they sit, such as a weak signal or a Wi-Fi adapter problem, and less to the router or provider.');
+    else say('It\'s a mix. There may be a shared problem and a separate one on ' + (mine.only >= theirs.only ? log.computer : other.computer) + '.');
+  }
+  if (log.network && other.network && log.network !== other.network)
+    say('Check that both were in the same place: this computer is on "' + log.network + '" and the other was on "' + other.network + '".', 'soft');
+  say('Other log: ' + other.computer + ', saved ' + dayName(other.updated) + ' at ' + time(other.updated) + '.', 'soft');
+}
+
+function refresh() {
+  const s = document.createElement('script');
+  s.src = 'data.js?' + Date.now();
+  s.onload = () => {
+    s.remove(); log = window.INTERNET_LOG;
+    const key = JSON.stringify([log.updated, Math.floor(Date.now() / 60000)]);
+    if (key !== lastDrawn) { lastDrawn = key; draw(); }
+  };
+  s.onerror = () => { s.remove(); if (!log) $('now').textContent = 'No log yet. Run Install, then wait a minute.'; };
+  document.head.append(s);
+}
+$('more').onclick = () => { shown += 100; draw(); };
+$('save').onclick = () => {
+  if (!log) return;
+  const a = el('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(log)], { type: 'application/json' }));
+  a.download = 'internet-log-' + log.computer + '.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+};
+$('open').onclick = () => $('file').click();
+$('file').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f || !log) return;
+  let data = null;
+  try { data = JSON.parse(await f.text()); } catch { }
+  const ok = data && Array.isArray(data.outages) && Array.isArray(data.watched);
+  if (ok && data.computer !== log.computer) { other = data; compare(); return; }
+  $('verdict').replaceChildren(el('p', ok ? 'That\'s this computer\'s own log. Pick the file saved on the other computer.'
+    : 'That file isn\'t an internet log. Pick the file made by "Save a copy" on the other computer.', 'bad'));
+};
+refresh(); setInterval(refresh, 15000);
+</script>
+</body>
+</html>

@@ -1,0 +1,28 @@
+name: Test on Windows
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rules
+        run: ./tests/rules.ps1
+      - name: Install, reinstall and uninstall
+        run: |
+          $folder = "$env:LOCALAPPDATA\InternetLog"
+          function Show-State { Get-Content "$folder\data.js"; if (Test-Path "$folder\last-error.txt") { Get-Content "$folder\last-error.txt"; throw 'The checker hit an error' } }
+          cmd /c "Install.cmd < nul"; if ($LASTEXITCODE) { throw 'Install failed' }
+          Start-Sleep 15; Show-State
+          if ((Get-Content "$folder\data.js" -Raw) -notmatch '"status":"online"') { throw 'Not reported as online' }
+          powershell -ExecutionPolicy Bypass -File setup.ps1 -Action Install; if ($LASTEXITCODE) { throw 'Reinstall failed' }
+          Show-State
+          powershell -ExecutionPolicy Bypass -File setup.ps1 -Action Uninstall; if ($LASTEXITCODE) { throw 'Uninstall failed' }
+          Start-Sleep 3
+          if (Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object CommandLine -like '*InternetLogger.ps1*') { throw 'Still running' }
+          if (-not (Test-Path "$folder\data.js")) { throw 'The saved log was lost' }
