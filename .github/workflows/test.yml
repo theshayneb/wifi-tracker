@@ -27,6 +27,23 @@ jobs:
           if ($left -gt 5000000) { throw 'A test carried on in the background' }
           "Router id found: $([bool](Get-RouterId (Get-Link)))"
           if (-not $r) { throw 'No result from the speed site' }
+      - name: The background checker runs a test by itself
+        run: |
+          # A copy that treats a test as due straight away
+          $copy = "$env:LOCALAPPDATA\SpeedCheck"; [void](mkdir $copy)
+          $code = Get-Content InternetLogger.ps1 -Raw
+          foreach ($swap in @('$GraceAfter  = 60', '$GraceAfter  = 0'), @('$tracker.graceUntil + 60', '$tracker.graceUntil'), @('(Test-SpeedDue $log (Get-Date))', '$log.speeds.Count -eq 0')) {
+            if (-not $code.Contains($swap[0])) { throw "Not found: $($swap[0])" }
+            $code = $code.Replace($swap[0], $swap[1])
+          }
+          Set-Content "$copy\InternetLogger.ps1" $code
+          Set-Content "$copy\home-network.txt" (& { . ./InternetLogger.ps1 -LoadOnly; Get-RouterId (Get-Link) })
+          $checker = Start-Process powershell "-ExecutionPolicy Bypass -File `"$copy\InternetLogger.ps1`"" -PassThru
+          Start-Sleep 50; Set-Content "$copy\stop.flag" 'stop'; [void]$checker.WaitForExit(30000)
+          if (Test-Path "$copy\last-error.txt") { Get-Content "$copy\last-error.txt"; throw 'The checker hit an error' }
+          $text = Get-Content "$copy\data.js" -Raw; $text
+          $log = $text.Substring(22).TrimEnd().TrimEnd(';') | ConvertFrom-Json
+          if (@($log.speeds).Count -ne 1 -or @($log.outages).Count -or @($log.watched).Count -ne 1) { throw 'Expected one test, no drops and no gaps' }
   test:
     runs-on: windows-latest
     timeout-minutes: 10
