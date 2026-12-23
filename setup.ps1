@@ -52,7 +52,9 @@ try {
         $data = Join-Path $target 'data.js'
         $working = $false
         foreach ($i in 1..45) {
-            if ((Test-Path -LiteralPath $data) -and (Get-Item -LiteralPath $data).LastWriteTime -ge $began) { $working = $true; break }
+            # The file can vanish for an instant while it is being saved.
+            $saved = Get-Item -LiteralPath $data -ErrorAction SilentlyContinue
+            if ($saved -and $saved.LastWriteTime -ge $began) { $working = $true; break }
             Start-Sleep -Seconds 1
         }
         if (-not $working) { throw 'The checker did not start. Security software or a work policy may be blocking it.' }
